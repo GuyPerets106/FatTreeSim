@@ -1,4 +1,8 @@
 networkx
 numpy
 matplotlib
+pandas
+seaborn
+altair>=5,<6
+vl-convert-python>=1.7
 pytest

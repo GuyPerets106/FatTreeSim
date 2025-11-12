@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import itertools
 import math
+from dataclasses import dataclass
 from statistics import NormalDist
-from typing import Iterable, Sequence
+from typing import Sequence
 
 import networkx as nx
 import numpy as np
@@ -14,6 +15,36 @@ from numpy.random import Generator
 from .primitives import is_host
 
 MAX_PAIR_SAMPLES = 2048
+
+
+@dataclass(frozen=True)
+class PairwisePathSample:
+    """Outcome of sampling host-to-host shortest paths within a single trial."""
+
+    mean: float
+    connected_pairs: int
+    total_pairs: int
+
+    @property
+    def pair_reach_rate(self) -> float:
+        """Share of sampled host pairs that were connected."""
+
+        if self.total_pairs == 0:
+            return math.nan
+        return self.connected_pairs / self.total_pairs
+
+
+@dataclass(frozen=True)
+class PathLengthStats:
+    """Aggregated statistics over multiple ``PairwisePathSample`` results."""
+
+    mean: float
+    ci_low: float
+    ci_high: float
+    std: float
+    connected_pairs: int
+    total_pairs: int
+    pair_reach_rate: float
 
 
 def sample_hosts(graph: nx.Graph, n: int, rng: Generator) -> list[str]:
@@ -42,55 +73,34 @@ def _graph_with_operational_links(graph: nx.Graph) -> nx.Graph:
     return up_graph
 
 
-def _largest_host_component(graph: nx.Graph, candidates: Iterable[str]) -> list[str]:
-    """Return hosts in the largest connected component among ``candidates``."""
-
-    candidate_set = set(candidates)
-    if not candidate_set:
-        return []
-
-    best_hosts: list[str] = []
-    for component in nx.connected_components(graph):
-        component_hosts = [node for node in component if node in candidate_set]
-        if len(component_hosts) > len(best_hosts):
-            best_hosts = component_hosts
-    return best_hosts
-
-
 def avg_shortest_path_length_among_hosts(
     graph: nx.Graph,
     host_ids: Sequence[str],
     rng: Generator,
     max_pairs: int | None = None,
-) -> float:
+) -> PairwisePathSample:
     """Estimate mean shortest-path length among ``host_ids``.
 
-    The computation restricts to hosts residing in the largest connected component
-    reachable via links whose ``up`` attribute is ``True``.
+    Host pairs are sampled uniformly from ``host_ids`` (optionally capped by
+    ``max_pairs``). Distances are computed on the graph induced by operational
+    links only. The returned sample reports the arithmetic mean across connected
+    pairs, the number of connected pairs, and the total sampled pairs. ``mean`` is
+    ``NaN`` when no connected pairs are observed.
     """
 
     if max_pairs is not None and max_pairs <= 0:
         raise ValueError("max_pairs must be positive when provided")
 
     host_candidates = [node for node in host_ids if graph.nodes.get(node, {}).get("type") == "host"]
-    if not host_candidates:
-        return math.nan
+    if len(host_candidates) < 2:
+        return PairwisePathSample(mean=math.nan, connected_pairs=0, total_pairs=0)
 
     up_graph = _graph_with_operational_links(graph)
 
-    # If the sampled hosts do not yield a large enough component, fall back to all hosts.
-    largest_from_sample = _largest_host_component(up_graph, host_candidates)
-    if len(largest_from_sample) < 2:
-        all_hosts = [node for node, attrs in graph.nodes(data=True) if is_host(attrs)]
-        largest_from_sample = _largest_host_component(up_graph, all_hosts)
-
-    if len(largest_from_sample) < 2:
-        return math.nan
-
-    pairs_iter = itertools.combinations(largest_from_sample, 2)
+    pairs_iter = itertools.combinations(host_candidates, 2)
     pair_list = list(pairs_iter)
     if not pair_list:
-        return math.nan
+        return PairwisePathSample(mean=math.nan, connected_pairs=0, total_pairs=0)
 
     limit = max_pairs or MAX_PAIR_SAMPLES
     if limit < len(pair_list):
@@ -99,6 +109,7 @@ def avg_shortest_path_length_among_hosts(
     else:
         selected_pairs = pair_list
 
+    total_pairs = len(selected_pairs)
     distance_cache: dict[str, dict[str, int]] = {}
     total = 0.0
     count = 0
@@ -113,8 +124,8 @@ def avg_shortest_path_length_among_hosts(
         count += 1
 
     if count == 0:
-        return math.nan
-    return total / count
+        return PairwisePathSample(mean=math.nan, connected_pairs=0, total_pairs=total_pairs)
+    return PairwisePathSample(mean=total / count, connected_pairs=count, total_pairs=total_pairs)
 
 
 def mean_confidence_interval(
@@ -142,8 +153,67 @@ def mean_confidence_interval(
     return mean, mean - half_width, mean + half_width
 
 
+def summarize_path_length_trials(
+    samples: Sequence[float],
+    connected_pairs: int,
+    total_pairs: int,
+    *,
+    confidence: float = 0.95,
+) -> PathLengthStats:
+    """Summarize trial-level averages and connectivity information.
+
+    Args:
+        samples: Iterable of per-trial mean path lengths (may include NaNs).
+        connected_pairs: Total number of sampled host pairs that were connected.
+        total_pairs: Total number of sampled host pairs considered.
+        confidence: Confidence level for the interval reported around the mean.
+
+    Returns:
+        PathLengthStats with NaNs for mean-related fields when no connected samples
+        exist or when there are insufficient connected samples to form an interval.
+    """
+
+    if connected_pairs < 0 or total_pairs < 0:
+        raise ValueError("pair counts must be non-negative")
+
+    sample_array = np.asarray(samples, dtype=float)
+    finite = sample_array[np.isfinite(sample_array)]
+
+    if finite.size == 0:
+        mean = float("nan")
+    else:
+        mean = float(np.mean(finite))
+
+    if finite.size >= 2:
+        std = float(np.std(finite, ddof=1))
+        _, ci_low, ci_high = mean_confidence_interval(finite, confidence)
+    elif finite.size == 1:
+        std = float("nan")
+        ci_low = ci_high = float("nan")
+    else:
+        std = float("nan")
+        ci_low = ci_high = float("nan")
+
+    reach_rate = (
+        connected_pairs / total_pairs if total_pairs > 0 else float("nan")
+    )
+
+    return PathLengthStats(
+        mean=mean,
+        ci_low=ci_low,
+        ci_high=ci_high,
+        std=std,
+        connected_pairs=connected_pairs,
+        total_pairs=total_pairs,
+        pair_reach_rate=reach_rate,
+    )
+
+
 __all__ = [
     "sample_hosts",
     "avg_shortest_path_length_among_hosts",
     "mean_confidence_interval",
+    "PairwisePathSample",
+    "PathLengthStats",
+    "summarize_path_length_trials",
 ]

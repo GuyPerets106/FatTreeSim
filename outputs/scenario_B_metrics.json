@@ -1,0 +1,19 @@
+{
+  "name": "Failure: Pods (3,4) \u2192 (0,6)",
+  "num_flows": 128,
+  "total_demand": 37.846601466955114,
+  "num_links": 384,
+  "num_links_used": 189,
+  "max_utilization": 3.111931860765738,
+  "min_utilization": 0.1579453646711917,
+  "mean_utilization": 0.5913531479211737,
+  "std_utilization": 0.7278404578981829,
+  "cv_utilization": 1.2308050789224896,
+  "fraction_overloaded": 0.2864583333333333,
+  "fraction_underutilized": 0.515625,
+  "p90_utilization": 1.6514689598372083,
+  "p99_utilization": 2.528988191939116,
+  "total_capacity": 384.0,
+  "aggregate_load": 227.07960880173067,
+  "bisection_bandwidth": 128.0
+}

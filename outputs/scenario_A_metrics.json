@@ -1,0 +1,19 @@
+{
+  "name": "Success (Uniform Random)",
+  "num_flows": 128,
+  "total_demand": 19.915997432557777,
+  "num_links": 384,
+  "num_links_used": 325,
+  "max_utilization": 1.0589755174822506,
+  "min_utilization": 0.05147245395020111,
+  "mean_utilization": 0.3006073823295685,
+  "std_utilization": 0.23428770963635573,
+  "cv_utilization": 0.7793810911120481,
+  "fraction_overloaded": 0.0078125,
+  "fraction_underutilized": 0.390625,
+  "p90_utilization": 0.6041468163937472,
+  "p99_utilization": 0.9446377231465002,
+  "total_capacity": 384.0,
+  "aggregate_load": 115.43323481455431,
+  "bisection_bandwidth": 128.0
+}
